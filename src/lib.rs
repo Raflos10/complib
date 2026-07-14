@@ -2,6 +2,7 @@ mod error;
 pub use error::{ComplibError, Result};
 
 const WINDOW_SIZE: usize = 0x1000;
+const NIL: u16 = WINDOW_SIZE as u16;
 const THRESHOLD: usize = 2;
 const MAX_DUP: usize = 0x112; // 274
 
@@ -14,6 +15,13 @@ pub enum Version {
 struct LzState {
     buffer: Vec<u8>,
     max_match_len: usize,
+
+    child_left: [u16; WINDOW_SIZE + 1],
+    child_right: [u16; WINDOW_SIZE + 257],
+    parent: [u16; WINDOW_SIZE + 1],
+
+    match_length: usize,
+    match_position: usize,
 }
 
 impl LzState {
@@ -25,7 +33,120 @@ impl LzState {
         Self {
             buffer: get_buffer(max_match_len - 1),
             max_match_len,
+            child_left: [NIL; WINDOW_SIZE + 1],
+            child_right: [NIL; WINDOW_SIZE + 257],
+            parent: [NIL; WINDOW_SIZE + 1],
+            match_length: 0,
+            match_position: 0,
         }
+    }
+
+    fn insert_node(&mut self, new_pos: usize) {
+        let mut comparison = 1;
+        let first_byte = self.buffer[new_pos] as usize;
+        let mut candidate = WINDOW_SIZE + 1 + first_byte;
+
+        self.child_left[new_pos] = NIL;
+        self.child_right[new_pos] = NIL;
+        self.match_length = 0;
+
+        loop {
+            if comparison >= 0 {
+                if self.child_right[candidate] != NIL {
+                    candidate = self.child_right[candidate] as usize;
+                } else {
+                    self.child_right[candidate] = new_pos as u16;
+                    self.parent[new_pos] = candidate as u16;
+                    return;
+                }
+            } else {
+                if self.child_left[candidate] != NIL {
+                    candidate = self.child_left[candidate] as usize;
+                } else {
+                    self.child_left[candidate] = new_pos as u16;
+                    self.parent[new_pos] = candidate as u16;
+                    return;
+                }
+            }
+
+            let mut match_length = 1;
+            while match_length < self.max_match_len {
+                let key_byte = self.buffer[new_pos + match_length];
+                let candidate_byte = self.buffer[candidate + match_length];
+                if key_byte != candidate_byte {
+                    comparison = key_byte as i32 - candidate_byte as i32;
+                    break;
+                }
+                match_length += 1;
+            }
+
+            if match_length == self.max_match_len {
+                comparison = 0;
+            }
+
+            if match_length > self.match_length {
+                self.match_position = candidate;
+                self.match_length = match_length;
+                if self.match_length >= self.max_match_len {
+                    break;
+                }
+            }
+        }
+
+        self.parent[new_pos] = self.parent[candidate];
+        self.child_left[new_pos] = self.child_left[candidate];
+        self.child_right[new_pos] = self.child_right[candidate];
+        self.parent[self.child_left[candidate] as usize] = new_pos as u16;
+        self.parent[self.child_right[candidate] as usize] = new_pos as u16;
+
+        if self.child_right[self.parent[candidate] as usize] == candidate as u16 {
+            self.child_right[self.parent[candidate] as usize] = new_pos as u16;
+        } else {
+            self.child_left[self.parent[candidate] as usize] = new_pos as u16;
+        }
+
+        self.parent[candidate] = NIL;
+    }
+
+    fn delete_node(&mut self, pos: usize) {
+        if self.parent[pos] == NIL {
+            return;
+        }
+
+        let replacement = if self.child_right[pos] == NIL {
+            self.child_left[pos]
+        } else if self.child_left[pos] == NIL {
+            self.child_right[pos]
+        } else {
+            let mut candidate = self.child_left[pos];
+
+            if self.child_right[candidate as usize] != NIL {
+                while self.child_right[candidate as usize] != NIL {
+                    candidate = self.child_right[candidate as usize];
+                }
+
+                self.child_right[self.parent[candidate as usize] as usize] =
+                    self.child_left[candidate as usize];
+                self.parent[self.child_left[candidate as usize] as usize] =
+                    self.parent[candidate as usize];
+                self.child_left[candidate as usize] = self.child_left[pos];
+                self.parent[self.child_left[pos] as usize] = candidate;
+            }
+            self.child_right[candidate as usize] = self.child_right[pos];
+            self.parent[self.child_right[pos] as usize] = candidate;
+
+            candidate
+        };
+
+        self.parent[replacement as usize] = self.parent[pos];
+
+        if self.child_right[self.parent[pos] as usize] == pos as u16 {
+            self.child_right[self.parent[pos] as usize] = replacement;
+        } else {
+            self.child_left[self.parent[pos] as usize] = replacement;
+        }
+
+        self.parent[pos] = NIL;
     }
 }
 
