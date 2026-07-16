@@ -155,7 +155,7 @@ pub fn decode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
     let mut input_iter = input.iter().copied();
     let mut state = LzState::new(version);
     let mut flags: u16 = 0;
-    let mut r = WINDOW_SIZE - state.max_match_len;
+    let mut write_pos = WINDOW_SIZE - state.max_match_len;
 
     loop {
         if flags & 0x100 == 0 {
@@ -190,22 +190,22 @@ pub fn decode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
 
                 for _ in 0..=run_length {
                     result.push(repeat_byte);
-                    state.buffer[r] = repeat_byte;
-                    r = (r + 1) & (WINDOW_SIZE - 1);
+                    state.buffer[write_pos] = repeat_byte;
+                    write_pos = (write_pos + 1) & (WINDOW_SIZE - 1);
                 }
             } else {
                 for i in 0..=length {
                     let val = state.buffer[(distance + i) & (WINDOW_SIZE - 1)];
                     result.push(val);
-                    state.buffer[r] = val;
-                    r = (r + 1) & (WINDOW_SIZE - 1);
+                    state.buffer[write_pos] = val;
+                    write_pos = (write_pos + 1) & (WINDOW_SIZE - 1);
                 }
             }
         } else {
             let val = input_iter.next().ok_or(ComplibError::BadInput)?;
             result.push(val);
-            state.buffer[r] = val;
-            r = (r + 1) & (WINDOW_SIZE - 1);
+            state.buffer[write_pos] = val;
+            write_pos = (write_pos + 1) & (WINDOW_SIZE - 1);
         }
     }
 
