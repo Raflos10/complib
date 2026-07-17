@@ -177,8 +177,14 @@ pub fn decode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
         flags >>= 1;
 
         if bit == 0 {
-            let low = input_iter.next().ok_or(ComplibError::BadInput)?;
-            let high = input_iter.next().ok_or(ComplibError::BadInput)?;
+            let low = match input_iter.next() {
+                Some(val) => val,
+                None => break,
+            };
+            let high = match input_iter.next() {
+                Some(val) => val,
+                None => break,
+            };
 
             let distance = (low as usize) | (((high & 0xf0) as usize) << 4);
             let length = (high & 0x0f) as usize + THRESHOLD;
@@ -188,12 +194,15 @@ pub fn decode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
                 let run_length: usize;
 
                 if distance < 0x100 {
-                    let extra = input_iter.next().ok_or(ComplibError::BadInput)?;
-                    run_length = distance as usize + state.max_match_len + 1;
+                    let extra = match input_iter.next() {
+                        Some(val) => val,
+                        None => break,
+                    };
+                    run_length = distance + state.max_match_len + 1;
                     repeat_byte = extra;
                 } else {
                     repeat_byte = (distance & 0xff) as u8;
-                    run_length = (distance >> 8) as usize + THRESHOLD;
+                    run_length = (distance >> 8) + THRESHOLD;
                 }
 
                 for _ in 0..=run_length {
@@ -210,7 +219,10 @@ pub fn decode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
                 }
             }
         } else {
-            let val = input_iter.next().ok_or(ComplibError::BadInput)?;
+            let val = match input_iter.next() {
+                Some(val) => val,
+                None => break,
+            };
             result.push(val);
             state.buffer[write_pos] = val;
             write_pos = (write_pos + 1) & (WINDOW_SIZE - 1);
@@ -253,7 +265,7 @@ pub fn encode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
             break;
         }
     }
-    if remaining_len <= 0 {
+    if remaining_len == 0 {
         return Ok(vec![]);
     }
 
