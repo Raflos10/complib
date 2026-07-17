@@ -294,11 +294,11 @@ pub fn encode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
             && dup_match_length > MATCH_LENGTH_OFFSET
             && dup_match_length >= state.match_length
         {
-            if dup_match_length >= remaining_len {
+            if dup_match_length >= input.len().saturating_sub(read_pos) {
                 dup_match_length = dup_match_length.saturating_sub(1);
             }
         } else {
-            if state.match_length >= remaining_len {
+            if state.match_length >= input.len().saturating_sub(read_pos) {
                 state.match_length = state.match_length.saturating_sub(1);
             }
         }
