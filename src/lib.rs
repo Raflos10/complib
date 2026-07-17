@@ -4,7 +4,15 @@ pub use error::{ComplibError, Result};
 const WINDOW_SIZE: usize = 0x1000;
 const NIL: u16 = WINDOW_SIZE as u16;
 const THRESHOLD: usize = 2;
+const MATCH_LENGTH_OFFSET: usize = THRESHOLD + 1;
 const MAX_DUP: usize = 0x112; // 274
+
+const LENGTH_NIBBLE_MASK: usize = 0x0f;
+const DISTANCE_HIGH_NIBBLE_MASK: usize = 0xf0;
+const RLE_SHORT_MAX: usize = 0x12; // 18
+const LZSS_RLE_MAX_MATCH: usize = 0x11; // 17
+const RLE_MARKER: u8 = 0x0f;
+const RLE_LENGTH_OFFSET: usize = 0x13; // max_match_len + 1 for V1
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Version {
@@ -211,6 +219,152 @@ pub fn decode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
 
     if input_iter.next().is_some() {
         return Err(ComplibError::BadInput);
+    }
+
+    Ok(result)
+}
+
+pub fn encode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
+    let mut result = vec![];
+    let mut state = LzState::new(version);
+    let mut read_pos = 0;
+    let mut write_pos = WINDOW_SIZE - state.max_match_len;
+    let mut delete_pos = 0;
+    let mut last_match_length = 0;
+
+    // RLE variables
+    let mut run_start_pos = 0;
+    let mut run_end_pos = 0;
+    let mut dup_match_length = 0;
+
+    // packet buffer variables
+    // let mut packet_buffer = [0u8; 1 + 8 * 5];
+    let mut packet = Vec::with_capacity(1 + 8 * 3);
+    packet.push(0);
+    let mut mask = 1u8;
+
+    let mut remaining_len = 0;
+    for i in 0..state.max_match_len {
+        if read_pos < input.len() {
+            state.buffer[write_pos + i] = input[read_pos];
+            remaining_len += 1;
+            read_pos += 1;
+        } else {
+            break;
+        }
+    }
+    if remaining_len <= 0 {
+        return Ok(vec![]);
+    }
+
+    for i in 1..=state.max_match_len {
+        state.insert_node(write_pos - i);
+    }
+    state.insert_node(write_pos);
+
+    while remaining_len > 0 {
+        if version == Version::LzssRle {
+            if run_end_pos <= run_start_pos {
+                run_end_pos = run_start_pos + 1;
+                while run_end_pos < input.len() && input[run_start_pos] == input[run_end_pos] {
+                    run_end_pos += 1;
+                }
+            }
+
+            dup_match_length = run_end_pos - run_start_pos;
+        }
+
+        state.match_length = state.match_length.min(remaining_len);
+
+        if version == Version::LzssRle {
+            dup_match_length = dup_match_length.min(MAX_DUP);
+        }
+
+        if version == Version::LzssRle
+            && dup_match_length > MATCH_LENGTH_OFFSET
+            && dup_match_length >= state.match_length
+        {
+            if dup_match_length >= remaining_len {
+                dup_match_length = dup_match_length.saturating_sub(1);
+            }
+        } else {
+            if state.match_length >= remaining_len {
+                state.match_length = state.match_length.saturating_sub(1);
+            }
+        }
+
+        if version == Version::LzssRle
+            && dup_match_length > MATCH_LENGTH_OFFSET
+            && dup_match_length >= state.match_length
+        {
+            state.match_length = dup_match_length;
+            state.match_position = write_pos;
+
+            if state.match_length <= RLE_SHORT_MAX {
+                packet.push(state.buffer[write_pos]);
+                let encoded_len = (state.match_length - MATCH_LENGTH_OFFSET) & LENGTH_NIBBLE_MASK;
+                packet.push(RLE_MARKER | (encoded_len << 4) as u8);
+            } else {
+                packet.push((state.match_length - RLE_LENGTH_OFFSET) as u8);
+                packet.push(RLE_MARKER);
+                packet.push(state.buffer[write_pos]);
+            }
+        } else if state.match_length > THRESHOLD {
+            packet.push(state.match_position as u8);
+
+            let encoded_len = (state.match_length - MATCH_LENGTH_OFFSET) & LENGTH_NIBBLE_MASK;
+            let high_distance_bits = (state.match_position >> 4) & DISTANCE_HIGH_NIBBLE_MASK;
+            packet.push((high_distance_bits | encoded_len) as u8);
+        } else {
+            packet[0] |= mask;
+            state.match_length = 1;
+            packet.push(state.buffer[write_pos]);
+        }
+
+        mask <<= 1;
+        if mask == 0 {
+            result.extend_from_slice(&packet);
+            packet.clear();
+            packet.push(0);
+            mask = 1;
+        }
+
+        last_match_length = state.match_length;
+        let mut processed_count = 0;
+        while processed_count < last_match_length && read_pos < input.len() {
+            state.delete_node(delete_pos);
+            state.buffer[delete_pos] = input[read_pos];
+
+            if delete_pos < state.max_match_len - 1 {
+                state.buffer[delete_pos + WINDOW_SIZE] = input[read_pos];
+            }
+
+            delete_pos = (delete_pos + 1) & (WINDOW_SIZE - 1);
+            write_pos = (write_pos + 1) & (WINDOW_SIZE - 1);
+            state.insert_node(write_pos);
+
+            read_pos += 1;
+            run_start_pos += 1;
+            processed_count += 1;
+        }
+
+        while processed_count < last_match_length {
+            state.delete_node(delete_pos);
+            delete_pos = (delete_pos + 1) & (WINDOW_SIZE - 1);
+            write_pos = (write_pos + 1) & (WINDOW_SIZE - 1);
+            run_start_pos += 1;
+
+            remaining_len -= 1;
+            if remaining_len > 0 {
+                state.insert_node(write_pos);
+            }
+
+            processed_count += 1;
+        }
+    }
+
+    if packet.len() > 1 {
+        result.extend_from_slice(&packet);
     }
 
     Ok(result)
