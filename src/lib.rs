@@ -242,7 +242,6 @@ pub fn encode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
     let mut read_pos = 0;
     let mut write_pos = WINDOW_SIZE - state.max_match_len;
     let mut delete_pos = 0;
-    let mut last_match_length = 0;
 
     // RLE variables
     let mut run_start_pos = 0;
@@ -341,7 +340,7 @@ pub fn encode(version: Version, input: &[u8]) -> Result<Vec<u8>> {
             mask = 1;
         }
 
-        last_match_length = state.match_length;
+        let last_match_length = state.match_length;
         let mut processed_count = 0;
         while processed_count < last_match_length && read_pos < input.len() {
             state.delete_node(delete_pos);
