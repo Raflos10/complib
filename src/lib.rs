@@ -10,7 +10,6 @@ const MAX_DUP: usize = 0x112; // 274
 const LENGTH_NIBBLE_MASK: usize = 0x0f;
 const DISTANCE_HIGH_NIBBLE_MASK: usize = 0xf0;
 const RLE_SHORT_MAX: usize = 0x12; // 18
-const LZSS_RLE_MAX_MATCH: usize = 0x11; // 17
 const RLE_MARKER: u8 = 0x0f;
 const RLE_LENGTH_OFFSET: usize = 0x13; // max_match_len + 1 for V1
 
